@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>顺安达电梯维保管理系统</title>
-  <link rel="stylesheet" href="css/style.css?v=20261201-v49">
+  <link rel="stylesheet" href="css/style.css?v=20261201-v50">
   <link rel="stylesheet" href="css/inspection.css?v=20260918-v40">
   <link rel="stylesheet" href="lib/leaflet.css">
 </head>
@@ -105,13 +105,13 @@
   <!-- Toast 提示 -->
   <div class="toast" id="toast"></div>
 
-  <script src="js/data.js?v=20261201-v49"></script>
+  <script src="js/data.js?v=20261201-v50"></script>
   <script src="lib/leaflet.js"></script>
   <script src="js/calendar.js?v=20260918-v40"></script>
   <script src="js/detail.js?v=20260918-v40"></script>
   <script src="js/map.js?v=20260918-v40"></script>
   <script src="js/router.js?v=20260918-v40"></script>
   <script src="js/app.js?v=20261201-v49"></script>
-  <script>if (window.DataManager) DataManager.mountYearSwitch();</script>
+  <script>try { DataManager.mountYearSwitch(); } catch (e) {}</script>
 </body>
 </html>
