@@ -695,6 +695,24 @@ const DataManager = {
     this.schedule = Object.values(schedule).sort((a, b) => a.date.localeCompare(b.date));
   },
 
+  /**
+   * 只算「指定年份」的排期给年审页参考维保量，不改变当前查看年份、不覆盖 this.schedule。
+   * 年审页月份会滚到明年，而 regenerateSchedule() 只生成 currentYear() 那一年的数据，
+   * 不这样做的话明年日历上的「维保 N 台」会全是 0。
+   */
+  scheduleForYear(y) {
+    const savedYear = this._viewYear;
+    const savedSchedule = this.schedule;
+    this._viewYear = y;
+    try {
+      this.regenerateSchedule();
+      return this.schedule || [];
+    } finally {
+      this.schedule = savedSchedule;
+      this._viewYear = savedYear;
+    }
+  },
+
   /** 贪心最近邻路线规划 */
   planRoute(devices) {
     if (devices.length <= 1) return devices;
