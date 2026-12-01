@@ -625,7 +625,8 @@ const DataManager = {
       cur.setDate(cur.getDate() + 15);
       while (cur <= endDate) {
         if (isAfterContractEnd(cur)) break;
-        plan[fmtDate(cur)] = cur < today;
+        // 查看往年/明年时，不要把不属于该年度的日期混进当前日历
+        if (cur >= yearStart) plan[fmtDate(cur)] = cur < today;
         cur.setDate(cur.getDate() + 15);
       }
       // 历史维保记录补充（设备日期被手动改过时，旧日期仍保留在原月）
@@ -729,9 +730,45 @@ const DataManager = {
     return localStorage.getItem('elevator_data') !== null;
   },
 
-  /** 获取当前年份 */
+  _viewYear: null,   // 用户选择的「查看年份」，存 localStorage 后 index/admin 两个页面共享
+
+  /** 当前查看年份：默认真实年份，可在页面切到往年/明年 */
   currentYear() {
-    return new Date().getFullYear();
+    if (this._viewYear) return this._viewYear;
+    const real = new Date().getFullYear();
+    let saved = 0;
+    try { saved = parseInt(localStorage.getItem('elevator_view_year'), 10) || 0; } catch (e) {}
+    this._viewYear = (saved >= real - 2 && saved <= real + 3) ? saved : real;
+    return this._viewYear;
+  },
+
+  /** 切换查看年份：存 localStorage 后刷新，日历/年审/明细全部按新年份重算 */
+  setViewYear(y) {
+    y = parseInt(y, 10);
+    const real = new Date().getFullYear();
+    if (!y || y < real - 2 || y > real + 3) return;
+    try { localStorage.setItem('elevator_view_year', String(y)); } catch (e) {}
+    this._viewYear = y;
+    location.reload();
+  },
+
+  /** 渲染页头年份切换控件（容器 id=yearSwitch） */
+  mountYearSwitch() {
+    const el = document.getElementById('yearSwitch');
+    if (!el) return;
+    const real = new Date().getFullYear();
+    const cur = this.currentYear();
+    const years = [real - 1, real, real + 1, real + 2];
+    let html = '<span class="ys-label">查看年份</span>';
+    years.forEach(function (y) {
+      html += '<button type="button" class="ys-btn' + (y === cur ? ' active' : '') +
+              '" onclick="DataManager.setViewYear(' + y + ')">' + y + '</button>';
+    });
+    if (cur !== real) {
+      html += '<button type="button" class="ys-btn ys-today" onclick="DataManager.setViewYear(' +
+              real + ')">回到今年</button>';
+    }
+    el.innerHTML = html;
   },
 
   /** 过期自动推进（保留历史，并将下一次维保推进到今天之后） */
