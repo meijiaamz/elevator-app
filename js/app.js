@@ -10,10 +10,15 @@ let currentFilter = null;
 // 全部月份标签均可见（包含已过去的月份，可查看历史维保记录）
 function hidePastMonthTabs() {
   const nowMonth = new Date().getMonth() + 1;
-  document.querySelectorAll('.month-tab').forEach(tab => {
-    tab.style.display = '';
-  });
+  const realYear = new Date().getFullYear();
   const y = DataManager.currentYear();
+  document.querySelectorAll('.month-tab').forEach(tab => {
+    const m = Number(tab.getAttribute('data-month'));
+    // 看当年时隐藏已经过去的月份；看明年/往年时 12 个月全显示
+    tab.style.display = (y === realYear && m && m < nowMonth) ? 'none' : '';
+  });
+  // 查看非当年时，默认从 1 月开始看，而不是停在上次看的月份
+  if (y !== realYear && currentMonth > 1) currentMonth = 1;
   const subtitle = document.querySelector('.subtitle');
   if (subtitle) {
     subtitle.textContent = y + '年1月-' + y + '年12月 | 15天维保周期 | 深圳地区';
