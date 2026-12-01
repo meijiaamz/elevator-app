@@ -2,9 +2,21 @@
  * 年审计划模块：参考日期、部门分组建议、确认与改期
  * 仅 annual_inspection_manual === true 的日期进入维保日历。
  */
-// 默认显示当前月份，确保当月待办的年审/定检任务一进页面就能看到。
-// （原为 +2，9 月时会跳到 10 月，导致当月定检设备看不到建议）
-let inspectionPlanMonth = Math.min(12, new Date().getMonth() + 1);
+// 年审页用「滚动月份」而不是自然年 1-12 月：从本月起往后 12 个月，跨年自动接上。
+// 默认落在「下个月」（12 月打开就直接是明年 1 月），因为下个月的年审要提前约特检院。
+function _ymShift(year, month, delta) {
+  const d = new Date(year, month - 1 + delta, 1);
+  return { year: d.getFullYear(), month: d.getMonth() + 1 };
+}
+function inspectionMonths() {
+  const now = new Date();
+  const list = [];
+  for (let i = 0; i < 12; i++) list.push(_ymShift(now.getFullYear(), now.getMonth() + 1, i));
+  return list;
+}
+const _inspDefault = _ymShift(new Date().getFullYear(), new Date().getMonth() + 1, 1);
+let inspectionPlanYear = _inspDefault.year;
+let inspectionPlanMonth = _inspDefault.month;
 
 function getInspectionDepartment(d) {
   const district = d.district || '';
@@ -62,11 +74,12 @@ function getInspectionSuggestions(year, month) {
   });
 }
 
-function renderInspectionPlan(month) {
+function renderInspectionPlan(month, year) {
+  if (year) inspectionPlanYear = year;
   if (month) inspectionPlanMonth = month;
   const container = document.getElementById('inspectionPlanContainer');
   if (!container) return;
-  const year = DataManager.currentYear();
+  year = inspectionPlanYear;
   const days = new Date(year, inspectionPlanMonth, 0).getDate();
   const firstWeekday = new Date(year, inspectionPlanMonth - 1, 1).getDay();
   const confirmed = DataManager.devices.filter(d => d.annual_inspection_manual === true && (d.annual_inspection_date || '').startsWith(year + '-' + String(inspectionPlanMonth).padStart(2, '0')));
@@ -83,8 +96,13 @@ function renderInspectionPlan(month) {
     maintenanceByDay[day] = maintenanceScheduleByDay[day].devices;
   });
   let html = '<div class="inspection-toolbar"><div class="month-tabs">';
-  // 12 个月全部显示，便于回看历史年审安排（原逻辑只从当前月生成，历史月份无法切换）
-  for (let m = 1; m <= 12; m++) html += '<div class="month-tab ' + (m === inspectionPlanMonth ? 'active' : '') + '" onclick="renderInspectionPlan(' + m + ')">' + m + '月</div>';
+  // 滚动 12 个月（本月起，自动跨到明年），跨年标签带年份；过去的月份不再占位
+  const _thisYear = new Date().getFullYear();
+  inspectionMonths().forEach(function (ym) {
+    const _active = (ym.year === inspectionPlanYear && ym.month === inspectionPlanMonth);
+    const _label = (ym.year === _thisYear) ? (ym.month + '月') : (ym.year + '年' + ym.month + '月');
+    html += '<div class="month-tab' + (_active ? ' active' : '') + '" onclick="renderInspectionPlan(' + ym.month + ',' + ym.year + ')">' + _label + '</div>';
+  });
   html += '</div><div class="inspection-summary">建议 ' + suggestions.reduce((n, g) => n + g.devices.length, 0) + ' 台 ｜ 已确认 ' + confirmed.length + ' 台</div></div>';
   html += '<div class="inspection-legend"><span class="inspection-dot suggestion"></span>参考建议（未确认） <span class="inspection-dot confirmed"></span>已确认年审 <span class="inspection-dot load"></span>括号内为当日维保量</div>';
   html += '<div class="calendar-grid inspection-grid">';
@@ -173,18 +191,18 @@ function applyInspectionDates(devices, dateStr, label) {
 }
 
 function acceptInspectionSuggestion(department, month) {
-  const groups = getInspectionSuggestions(DataManager.currentYear(), month);
+  const groups = getInspectionSuggestions(inspectionPlanYear, month);
   const group = groups.find(g => g.department === department);
   if (!group) return showToast('没有可确认的建议', 'warning');
-  const dateStr = DataManager.currentYear() + '-' + String(month).padStart(2, '0') + '-' + String(group.day).padStart(2, '0');
+  const dateStr = inspectionPlanYear + '-' + String(month).padStart(2, '0') + '-' + String(group.day).padStart(2, '0');
   if (!confirm('确认将 ' + department + ' 的 ' + group.devices.length + ' 台设备安排在 ' + dateStr + ' 年审吗？\n确认后将显示在维保日历。')) return;
   applyInspectionDates(group.devices, dateStr, department);
 }
 
 function changeSuggestionDate(department, month, defaultDay) {
-  const dateStr = prompt('请输入新的年审日期（YYYY-MM-DD）', DataManager.currentYear() + '-' + String(month).padStart(2, '0') + '-' + String(defaultDay).padStart(2, '0'));
+  const dateStr = prompt('请输入新的年审日期（YYYY-MM-DD）', inspectionPlanYear + '-' + String(month).padStart(2, '0') + '-' + String(defaultDay).padStart(2, '0'));
   if (!dateStr || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return;
-  const group = getInspectionSuggestions(DataManager.currentYear(), month).find(g => g.department === department);
+  const group = getInspectionSuggestions(inspectionPlanYear, month).find(g => g.department === department);
   if (group && confirm('确认将 ' + department + ' 的 ' + group.devices.length + ' 台设备安排在 ' + dateStr + '？')) applyInspectionDates(group.devices, dateStr, department + '（改期）');
 }
 
@@ -204,7 +222,7 @@ function getConfirmedInspectionsByMonth(year, month) {
 }
 
 function openShareInspection() {
-  const year = DataManager.currentYear();
+  const year = inspectionPlanYear;
   const month = inspectionPlanMonth;
   _shareYear = year; _shareMonth = month;
   const card = document.getElementById('shareInspectionCard');
