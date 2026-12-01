@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>数据管理后台 - 顺安达电梯维保管理系统</title>
-  <link rel="stylesheet" href="css/style.css?v=20261201-v49">
+  <link rel="stylesheet" href="css/style.css?v=20261201-v50">
   <link rel="stylesheet" href="css/inspection.css?v=20260918-v41">
   <link rel="stylesheet" href="css/fault.css?v=20261113-v45">
 </head>
@@ -587,12 +587,12 @@
 
   <div class="toast" id="toast"></div>
 
-  <script src="js/data.js?v=20261201-v49"></script>
+  <script src="js/data.js?v=20261201-v50"></script>
   <script src="js/fault.js?v=20261113-v45"></script>
   <script src="js/inspection.js?v=20261201-v49"></script>
   <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
   <script src="js/admin.js?v=20261121-v48"></script>
   <script src="js/importer.js?v=20261113-v47"></script>
-  <script>if (window.DataManager) DataManager.mountYearSwitch();</script>
+  <script>try { DataManager.mountYearSwitch(); } catch (e) {}</script>
 </body>
 </html>
