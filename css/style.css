@@ -58,6 +58,13 @@ a:hover { text-decoration: underline; }
 }
 .app-header h1 { font-size: 26px; font-weight: 700; }
 .app-header .subtitle { font-size: 14px; opacity: 0.8; margin-top: 6px; }
+/* 年份切换：查看往年 / 明年的维保排班与年审安排 */
+.year-switch { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px; margin-top: 10px; }
+.ys-label { font-size: 13px; opacity: .85; margin-right: 4px; }
+.ys-btn { border: 1px solid rgba(255,255,255,.45); background: rgba(255,255,255,.14); color: #fff; border-radius: 6px; padding: 4px 12px; font-size: 13px; cursor: pointer; transition: background .15s; }
+.ys-btn:hover { background: rgba(255,255,255,.3); }
+.ys-btn.active { background: #fff; color: #1e406e; font-weight: 700; border-color: #fff; }
+.ys-btn.ys-today { margin-left: 6px; border-style: dashed; }
 
 /* Nav link for admin page */
 .app-header .nav-link {
