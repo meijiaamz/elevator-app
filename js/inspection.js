@@ -2,8 +2,9 @@
  * 年审计划模块：参考日期、部门分组建议、确认与改期
  * 仅 annual_inspection_manual === true 的日期进入维保日历。
  */
-// 年审页用「滚动月份」而不是自然年 1-12 月：从本月起往后 12 个月，跨年自动接上。
-// 默认落在「下个月」（12 月打开就直接是明年 1 月），因为下个月的年审要提前约特检院。
+// 年审页用「滚动月份」而不是自然年 1-12 月：从本月起往后 12 个月，跨年自动接上，
+// 标签只写「12月 / 1月 / 2月…」，顺着排不会弄错年份。
+// 默认落在「下个月」（12 月打开就直接是 1 月），因为下个月的年审要提前约特检院。
 function _ymShift(year, month, delta) {
   const d = new Date(year, month - 1 + delta, 1);
   return { year: d.getFullYear(), month: d.getMonth() + 1 };
@@ -31,13 +32,20 @@ function getInspectionDepartment(d) {
   return '待人工确认';
 }
 
-// 年审日历与维保日历共用 DataManager.schedule，禁止自行推算周期，避免两边数据不一致。
+// 年审日历与维保日历共用 DataManager 的排期计算，禁止自行推算周期，避免两边数据不一致。
+// 只生成当前查看年份的排期；年审页滚到明年时按需补算那一年的，按年缓存。
+const _inspScheduleCache = {};
+function _scheduleForYear(year) {
+  if (DataManager.currentYear() === year) return DataManager.schedule || [];
+  if (!_inspScheduleCache[year]) _inspScheduleCache[year] = DataManager.scheduleForYear(year);
+  return _inspScheduleCache[year];
+}
 function getMaintenanceScheduleByDay(year, month) {
   const result = {};
   const days = new Date(year, month, 0).getDate();
   for (let day = 1; day <= days; day++) result[day] = { total: 0, devices: [] };
   const prefix = year + '-' + String(month).padStart(2, '0') + '-';
-  (DataManager.schedule || []).forEach(function(entry) {
+  _scheduleForYear(year).forEach(function(entry) {
     if (!entry.date || !entry.date.startsWith(prefix)) return;
     const day = Number(entry.date.slice(-2));
     if (!result[day]) return;
@@ -53,24 +61,74 @@ function getMaintenanceLoad(year, month) {
   return loads;
 }
 
+/**
+ * 维保e站 导出的「下次检验 / 检测日期」对未来月份只精确到月，
+ * 落到库里统一是该月最后一天（如 2027-01-31）——它不是法定检验日。
+ * 若照搬就会把整月设备全堆在月末一天，所以这里按「特检院机电部门」分组，
+ * 把各组铺到当月不同周的工作日，并在每周内挑维保量最低的一天，方便约检、不撞维保。
+ * 定期检验与自行检测都需特检院到场、都要提前预约；建议日只是排期参考，
+ * 管理员点「同意此建议」确认后才写入维保日历。
+ */
+// 固定公历的法定假期，特检院不排约检；农历假期与调休请管理员确认时自行改期
+const FIXED_HOLIDAYS = { 1: [1], 5: [1, 2, 3], 10: [1, 2, 3, 4, 5, 6, 7] };
+function _suggestDays(year, month, groupCount, loads) {
+  const daysInMonth = new Date(year, month, 0).getDate();
+  const closed = FIXED_HOLIDAYS[month] || [];
+  const workdays = [];
+  for (let d = 1; d <= daysInMonth; d++) {
+    const wd = new Date(year, month - 1, d).getDay();
+    if (wd === 0 || wd === 6 || closed.indexOf(d) !== -1) continue;
+    workdays.push(d);
+  }
+  const byLoad = function(a, b) { return (loads[a] || 0) - (loads[b] || 0) || a - b; };
+  // 按周分桶（每 7 天一桶），每桶取维保量最低的工作日，让建议均匀铺满整月
+  const picked = [];
+  for (let start = 1; start <= daysInMonth && picked.length < groupCount; start += 7) {
+    const end = Math.min(start + 6, daysInMonth);
+    const cand = workdays.filter(d => d >= start && d <= end).sort(byLoad);
+    if (cand.length && picked.indexOf(cand[0]) === -1) picked.push(cand[0]);
+  }
+  // 周桶不够（组数多）时补日期：优先维保量低、且与已选日期至少隔 2 天，避免全挤在一周
+  workdays.slice().sort(byLoad).forEach(function(d) {
+    if (picked.length >= groupCount || picked.indexOf(d) !== -1) return;
+    if (picked.some(function(p) { return Math.abs(p - d) < 2; })) return;
+    picked.push(d);
+  });
+  // 还不够就放宽间隔补满，保证每组都有独立日期
+  workdays.forEach(function(d) {
+    if (picked.length < groupCount && picked.indexOf(d) === -1) picked.push(d);
+  });
+  return picked;
+}
+
 function getInspectionSuggestions(year, month) {
   const prefix = year + '-' + String(month).padStart(2, '0');
   const refs = DataManager.devices.filter(d => String(d.annual_inspection_date || '').startsWith(prefix) && d.annual_inspection_manual !== true);
-  // 按「部门 + 真实年审日期」分组。
-  // 定期检验是特检院规定的法定日期，不能为了错开维保量而擅自改期；
-  // 这里保留每台设备的真实检验日期，仅在日历上提示当日维保量，由管理员自行决定是否改期。
-  const groups = {};
-  refs.forEach(d => {
-    const department = getInspectionDepartment(d);
-    const day = Number(String(d.annual_inspection_date).slice(-2));
-    const key = department + '|' + day;
-    if (!groups[key]) groups[key] = { department: department, day: day, devices: [] };
-    groups[key].devices.push(d);
-  });
+  if (!refs.length) return [];
   const loads = getMaintenanceLoad(year, month);
-  return Object.keys(groups).sort().map(function(key) {
-    const g = groups[key];
-    return { department: g.department, devices: g.devices, day: g.day, load: loads[g.day] || 0 };
+  const byDept = {};
+  refs.forEach(function(d) {
+    const dep = getInspectionDepartment(d);
+    if (!byDept[dep]) byDept[dep] = [];
+    byDept[dep].push(d);
+  });
+  // 台数多的部门优先挑维保量轻的周；同名排序保证每次打开结果稳定
+  const depts = Object.keys(byDept).sort(function(a, b) {
+    return byDept[b].length - byDept[a].length || a.localeCompare(b);
+  });
+  // 同一部门一天最多 MAX_PER_DAY 台：特检院一天跑不了太多台，超过就拆成几批分到不同日期
+  const MAX_PER_DAY = 5;
+  const batches = [];
+  depts.forEach(function(dep) {
+    const list = byDept[dep];
+    for (let i = 0; i < list.length; i += MAX_PER_DAY) {
+      batches.push({ department: dep, label: dep + (list.length > MAX_PER_DAY ? '（第' + (i / MAX_PER_DAY + 1) + '批）' : ''), devices: list.slice(i, i + MAX_PER_DAY) });
+    }
+  });
+  const days = _suggestDays(year, month, batches.length, loads);
+  return batches.map(function(b, i) {
+    const day = days[i] || days[days.length - 1] || 1;
+    return { idx: i, department: b.department, label: b.label, devices: b.devices, day: day, load: loads[day] || 0, suggested: true };
   });
 }
 
@@ -96,15 +154,15 @@ function renderInspectionPlan(month, year) {
     maintenanceByDay[day] = maintenanceScheduleByDay[day].devices;
   });
   let html = '<div class="inspection-toolbar"><div class="month-tabs">';
-  // 滚动 12 个月（本月起，自动跨到明年），跨年标签带年份；过去的月份不再占位
-  const _thisYear = new Date().getFullYear();
+  // 滚动 12 个月（本月起），只写「X月」：12月后面直接接 1月、2月…顺序连续，不会弄错年份
   inspectionMonths().forEach(function (ym) {
     const _active = (ym.year === inspectionPlanYear && ym.month === inspectionPlanMonth);
-    const _label = (ym.year === _thisYear) ? (ym.month + '月') : (ym.year + '年' + ym.month + '月');
-    html += '<div class="month-tab' + (_active ? ' active' : '') + '" onclick="renderInspectionPlan(' + ym.month + ',' + ym.year + ')">' + _label + '</div>';
+    html += '<div class="month-tab' + (_active ? ' active' : '') + '" onclick="renderInspectionPlan(' + ym.month + ',' + ym.year + ')">' + ym.month + '月</div>';
   });
-  html += '</div><div class="inspection-summary">建议 ' + suggestions.reduce((n, g) => n + g.devices.length, 0) + ' 台 ｜ 已确认 ' + confirmed.length + ' 台</div></div>';
-  html += '<div class="inspection-legend"><span class="inspection-dot suggestion"></span>参考建议（未确认） <span class="inspection-dot confirmed"></span>已确认年审 <span class="inspection-dot load"></span>括号内为当日维保量</div>';
+  // 当前是哪一年只在概要行里标明一处，月份标签保持干净
+  html += '</div><div class="inspection-summary">' + inspectionPlanYear + '年' + inspectionPlanMonth + '月 · 建议 ' + suggestions.reduce((n, g) => n + g.devices.length, 0) + ' 台 ｜ 已确认 ' + confirmed.length + ' 台</div></div>';
+  html += '<div class="inspection-legend"><span class="inspection-dot suggestion"></span>约检建议（未确认） <span class="inspection-dot confirmed"></span>已确认年审 <span class="inspection-dot load"></span>括号内为当日维保量</div>';
+  html += '<div class="inspection-hint">维保e站 只给到月份，建议按机电部门分散到当月各周工作日（避开周末与维保高峰）；定期检验 / 自行检测均需特检院到场，最终日期以特检院通知为准，点日期确认后才进维保日历。</div>';
   html += '<div class="calendar-grid inspection-grid">';
   ['日','一','二','三','四','五','六'].forEach(w => html += '<div class="cal-weekday">周' + w + '</div>');
   for (let i = 0; i < firstWeekday; i++) html += '<div class="cal-day empty"></div>';
@@ -142,7 +200,7 @@ function showInspectionDayDetail(dateStr) {
   const month = date.getMonth() + 1;
   const day = date.getDate();
   // 与首页维保日历弹窗使用同一份排期中的设备清单
-  const scheduleDay = (DataManager.schedule || []).find(function(entry) { return entry.date === dateStr; });
+  const scheduleDay = _scheduleForYear(year).find(function(entry) { return entry.date === dateStr; });
   const maintDevices = scheduleDay ? (scheduleDay.devices || []) : [];
   const confirmed = DataManager.devices.filter(d => d.annual_inspection_manual === true && d.annual_inspection_date === dateStr);
   const suggestionGroups = getInspectionSuggestions(year, month).filter(g => g.day === day);
@@ -150,7 +208,7 @@ function showInspectionDayDetail(dateStr) {
   const title = document.getElementById('adminInspectionTitle');
   const body = document.getElementById('adminInspectionBody');
   const weekdays = ['周日','周一','周二','周三','周四','周五','周六'];
-  title.textContent = month + '月' + day + '日 ' + weekdays[date.getDay()] + ' · 年审与维保安排';
+  title.textContent = year + '年' + month + '月' + day + '日 ' + weekdays[date.getDay()] + ' · 年审与维保安排';
   let html = '';
   html += '<section class="inspection-detail-section maint"><h4>当日维保设备（' + maintDevices.length + ' 台）</h4>';
   if (maintDevices.length) {
@@ -159,15 +217,16 @@ function showInspectionDayDetail(dateStr) {
     html += '</tbody></table>';
   } else html += '<p class="inspection-empty">当天没有维保项目，可优先安排年审。</p>';
   html += '</section>';
-  html += '<section class="inspection-detail-section suggestion"><h4>参考年审建议（' + suggestionGroups.reduce((n,g) => n + g.devices.length, 0) + ' 台）</h4>';
+  html += '<section class="inspection-detail-section suggestion"><h4>约检建议（' + suggestionGroups.reduce((n,g) => n + g.devices.length, 0) + ' 台）</h4>';
   if (suggestionGroups.length) {
     suggestionGroups.forEach(g => {
-      html += '<div class="inspection-group-detail"><div class="inspection-group-head"><b>' + escapeHtml(g.department) + '</b><span>建议 ' + g.devices.length + ' 台集中年审</span></div>';
-      html += '<table class="data-table"><thead><tr><th>使用单位</th><th>注册代码</th><th>区域</th><th>年审类型</th><th>参考月份</th></tr></thead><tbody>';
+      html += '<div class="inspection-group-detail"><div class="inspection-group-head"><b>' + escapeHtml(g.label || g.department) + '</b><span>建议 ' + month + '月' + day + '日约检 · ' + g.devices.length + ' 台</span></div>';
+      html += '<table class="data-table"><thead><tr><th>使用单位</th><th>注册代码</th><th>区域</th><th>年审类型</th><th>e站参考月份</th></tr></thead><tbody>';
       g.devices.forEach(d => { html += '<tr><td>' + escapeHtml(d.unit_name || '-') + '</td><td style="font-size:12px">' + escapeHtml(d.reg_code || '-') + '</td><td>' + escapeHtml(d.district || '-') + '</td><td><span class="inspection-type ' + (d.annual_inspection_type === '自行检测' ? 'self' : '') + '">' + escapeHtml(d.annual_inspection_type || '未分类') + '</span></td><td>' + escapeHtml((d.annual_inspection_date || '').slice(0, 7) || '-') + '</td></tr>'; });
-      html += '</tbody></table><div class="inspection-group-actions"><button class="btn btn-primary" onclick="acceptInspectionSuggestion(\'' + g.department + '\',' + month + ')">同意此建议</button><button class="btn btn-warning" onclick="changeSuggestionDate(\'' + g.department + '\',' + month + ',' + g.day + ')">改日期后确认</button></div></div>';
+      html += '</tbody></table><div class="inspection-group-actions"><button class="btn btn-primary" onclick="acceptInspectionSuggestion(' + g.idx + ',' + month + ')">同意此建议</button><button class="btn btn-warning" onclick="changeSuggestionDate(' + g.idx + ',' + month + ',' + g.day + ')">改日期后确认</button></div></div>';
     });
-  } else html += '<p class="inspection-empty">当天没有待确认的年审建议。</p>';
+    html += '<p class="inspection-empty">维保e站 只精确到月份，以上建议日按部门分散到各周工作日；定期检验 / 自行检测都需特检院到场，确认后请以特检院通知为准。</p>';
+  } else html += '<p class="inspection-empty">当天没有待确认的约检建议。</p>';
   html += '</section>';
   html += '<section class="inspection-detail-section confirmed"><h4>已确认年审（' + confirmed.length + ' 台）</h4>';
   if (confirmed.length) {
@@ -190,20 +249,22 @@ function applyInspectionDates(devices, dateStr, label) {
   DataManager.cloudSave().then(() => { showToast('已确认 ' + devices.length + ' 台年审：' + dateStr, 'success'); renderInspectionPlan(); renderDeviceTable(); }).catch(() => { showToast('本地已保存，云端同步失败', 'warning'); });
 }
 
-function acceptInspectionSuggestion(department, month) {
+function acceptInspectionSuggestion(idx, month) {
   const groups = getInspectionSuggestions(inspectionPlanYear, month);
-  const group = groups.find(g => g.department === department);
+  const group = groups.find(g => g.idx === idx);
   if (!group) return showToast('没有可确认的建议', 'warning');
   const dateStr = inspectionPlanYear + '-' + String(month).padStart(2, '0') + '-' + String(group.day).padStart(2, '0');
-  if (!confirm('确认将 ' + department + ' 的 ' + group.devices.length + ' 台设备安排在 ' + dateStr + ' 年审吗？\n确认后将显示在维保日历。')) return;
-  applyInspectionDates(group.devices, dateStr, department);
+  const label = group.label || group.department;
+  if (!confirm('确认将 ' + label + ' 的 ' + group.devices.length + ' 台设备约检在 ' + dateStr + ' 吗？\n（建议日按部门分散排，仍需提前与特检院预约；确认后将显示在维保日历）')) return;
+  applyInspectionDates(group.devices, dateStr, label);
 }
 
-function changeSuggestionDate(department, month, defaultDay) {
+function changeSuggestionDate(idx, month, defaultDay) {
   const dateStr = prompt('请输入新的年审日期（YYYY-MM-DD）', inspectionPlanYear + '-' + String(month).padStart(2, '0') + '-' + String(defaultDay).padStart(2, '0'));
   if (!dateStr || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return;
-  const group = getInspectionSuggestions(inspectionPlanYear, month).find(g => g.department === department);
-  if (group && confirm('确认将 ' + department + ' 的 ' + group.devices.length + ' 台设备安排在 ' + dateStr + '？')) applyInspectionDates(group.devices, dateStr, department + '（改期）');
+  const group = getInspectionSuggestions(inspectionPlanYear, month).find(g => g.idx === idx);
+  const label = group ? (group.label || group.department) : '该批设备';
+  if (group && confirm('确认将 ' + label + ' 的 ' + group.devices.length + ' 台设备安排在 ' + dateStr + '？')) applyInspectionDates(group.devices, dateStr, label + '（改期）');
 }
 
 function changeConfirmedInspection(regCode, currentDate) {
