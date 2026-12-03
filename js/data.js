@@ -430,14 +430,19 @@ const DataManager = {
   searchDevices(query) {
     if (!query) return this.devices;
     const q = query.toLowerCase().trim();
-    return this.devices.filter(d =>
-      (d.unit_name && d.unit_name.toLowerCase().includes(q)) ||
-      (d.reg_code && d.reg_code.toLowerCase().includes(q)) ||
-      (d.address && d.address.toLowerCase().includes(q)) ||
-      (d.district && d.district.toLowerCase().includes(q)) ||
-      (d.street && d.street.toLowerCase().includes(q)) ||
-      (d.team && d.team.toLowerCase().includes(q))
-    );
+    const fields = d => [d.unit_name, d.reg_code, d.address, d.district, d.street, d.team]
+      .filter(Boolean).map(x => String(x).toLowerCase());
+    let hit = this.devices.filter(d => fields(d).some(f => f.includes(q)));
+    // 中文单位名常被记错字序（如「新祥顺」实为「新顺祥」）：严格匹配无结果时，
+    // 只要每个字都在单位名里就兜底命中，避免误以为设备没同步进来。
+    if (hit.length === 0 && /^[\u4e00-\u9fa5]{2,8}$/.test(q)) {
+      const chars = [...q];
+      hit = this.devices.filter(d => {
+        const u = String(d.unit_name || '').toLowerCase();
+        return u && chars.every(c => u.includes(c));
+      });
+    }
+    return hit;
   },
 
   /** 添加设备 */
