@@ -2,14 +2,58 @@
  * 月度日历模块 - 渲染日历、日期详情弹窗
  */
 
-// ===== 月度日历 =====
-function renderCalendar(month) {
-  currentMonth = month;
-  document.querySelectorAll('.month-tab').forEach(t => {
-    t.classList.toggle('active', parseInt(t.dataset.month) === month);
-  });
+// ===== 滚动月份（与年审页一致：从本月起连续 12 个月，12月后直接接1月） =====
+// 不再需要「先选年份、再选月份」：标签只写「X月」，顺着排不会弄错年份；
+// 每个标签自带 year/month，日历按需取对应年份的排期。
+function calendarMonths() {
+  const now = new Date();
+  const list = [];
+  for (let i = 0; i < 12; i++) {
+    const d = new Date(now.getFullYear(), now.getMonth() + i, 1);
+    list.push({ year: d.getFullYear(), month: d.getMonth() + 1 });
+  }
+  return list;
+}
 
-  const year = DataManager.currentYear();
+function renderCalendarMonthTabs() {
+  const el = document.getElementById('calendarMonthTabs');
+  if (!el) return;
+  el.innerHTML = calendarMonths().map(function (m) {
+    return '<div class="month-tab" data-year="' + m.year + '" data-month="' + m.month +
+           '" onclick="renderCalendar(' + m.year + ',' + m.month + ')" title="' +
+           m.year + '年' + m.month + '月">' + m.month + '月</div>';
+  }).join('');
+  syncCalendarMonthTabs();
+}
+
+function syncCalendarMonthTabs() {
+  document.querySelectorAll('#calendarMonthTabs .month-tab').forEach(function (t) {
+    t.classList.toggle('active',
+      Number(t.dataset.year) === calYear && Number(t.dataset.month) === calMonth);
+  });
+  const hd = document.getElementById('calendarPeriod');
+  if (hd) hd.textContent = calYear + '年' + calMonth + '月';
+}
+
+/** 判断某年月是否在当前滚动范围内（后台跳转用，防止跳到无关年份） */
+function isCalendarMonthInRange(year, month) {
+  return calendarMonths().some(function (m) {
+    return m.year === Number(year) && m.month === Number(month);
+  });
+}
+
+// ===== 月度日历 =====
+function renderCalendar(year, month) {
+  year = Number(year);
+  month = Number(month);
+  calYear = year;
+  calMonth = month;
+  syncCalendarMonthTabs();
+
+  // 跨年视图用 scheduleByYear 取对应年份排期；建 Map 避免每天线性 find
+  const dayMap = new Map();
+  DataManager.scheduleByYear(year).forEach(function (s) { dayMap.set(s.date, s); });
+
   const firstDay = new Date(year, month - 1, 1);
   const lastDay = new Date(year, month, 0);
   const startWeekday = firstDay.getDay();
@@ -18,10 +62,10 @@ function renderCalendar(month) {
 
   const weekdays = ['日', '一', '二', '三', '四', '五', '六'];
   // 今日维保汇总条（标注今天多少台保养）
-  const todayData = DataManager.schedule.find(s => s.date === today);
+  const todayData = dayMap.get(today);
   const todayPlanned = todayData ? todayData.total : 0;
   const todayHist = todayData ? (todayData.hist_total || 0) : 0;
-  let html = `<div class="today-summary">今日（${today.replace(year + '-', '').replace('-', '/')}）维保计划 <b>${todayPlanned}</b> 台${todayHist ? ' ｜ 已完成/历史 ' + todayHist + ' 台' : ''}</div>`;
+  let html = `<div class="today-summary">今日（${today.slice(5).replace('-', '/')}）维保计划 <b>${todayPlanned}</b> 台${todayHist ? ' ｜ 已完成/历史 ' + todayHist + ' 台' : ''}</div>`;
   html += '<div class="cal-legend">';
   html += '<span class="legend-item"><span class="legend-dot maint"></span>维保计划</span>';
   html += '<span class="legend-item"><span class="legend-dot ai"></span>年审</span>';
@@ -38,7 +82,7 @@ function renderCalendar(month) {
 
   for (let d = 1; d <= daysInMonth; d++) {
     const dateStr = `${year}-${String(month).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-    const dayData = DataManager.schedule.find(s => s.date === dateStr);
+    const dayData = dayMap.get(dateStr);
     const count = dayData ? dayData.total : 0;
     const histCount = dayData ? (dayData.hist_total || 0) : 0;
     const isToday = dateStr === today;
@@ -91,7 +135,8 @@ function setupModal() {
 }
 
 function showDayDetail(dateStr) {
-  const dayData = DataManager.schedule.find(s => s.date === dateStr);
+  const sched = DataManager.scheduleByYear(Number(dateStr.slice(0, 4)));
+  const dayData = sched.find(s => s.date === dateStr);
   const devices = dayData ? dayData.devices.filter(dd => !dd.historical) : [];
   const histDevices = dayData ? dayData.devices.filter(dd => dd.historical) : [];
   const aiDevices = dayData ? (dayData.annual_inspections || []) : [];
@@ -100,9 +145,11 @@ function showDayDetail(dateStr) {
   const body = document.getElementById('modalBody');
 
   const weekdays = ['周日','周一','周二','周三','周四','周五','周六'];
-  const wd = weekdays[new Date(dateStr).getDay()];
-  const yr = DataManager.currentYear();
-  title.textContent = `${dateStr.replace(yr + '-', '').replace('-', '/')} ${wd}`;
+  const wd = weekdays[parseLocalDate(dateStr).getDay()];
+  const yr = Number(dateStr.slice(0, 4));
+  // 标题按日期自身年份显示，跨年查看时不再被 currentYear() 干扰
+  title.textContent = dateStr.slice(5).replace('-', '/') + ' ' + wd +
+    (yr !== new Date().getFullYear() ? ' · ' + yr + '年' : '');
 
   let html = '';
   if (devices.length > 0) {
@@ -166,7 +213,8 @@ function showDayDetail(dateStr) {
 
 /** 取某日期“实际排期”的设备对象（可直接修改），避免只按 next_date 精确匹配导致漏设备 */
 function getScheduledDevicesOnDate(dateStr) {
-  const day = (DataManager.schedule || []).find(s => s.date === dateStr);
+  const sched = DataManager.scheduleByYear(Number(dateStr.slice(0, 4)));
+  const day = (sched || []).find(s => s.date === dateStr);
   if (!day) return [];
   const codes = new Set((day.devices || []).filter(x => !x.historical).map(x => x.reg_code));
   return DataManager.devices.filter(d => codes.has(d.reg_code));
@@ -193,7 +241,7 @@ function applyMaintenanceDateChange(devices, oldDate, newDate) {
   OperationLog.add('日历调维保', oldDate, devices.length + ' 台 → ' + newDate);
   DataManager.cloudSave().then(() => {
     document.getElementById('modalOverlay').classList.remove('show');
-    renderCalendar(currentMonth);
+    renderCalendar(calYear, calMonth);
     renderDetailTables();
     renderRoutePlanning();
     renderHomeStats();
