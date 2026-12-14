@@ -33,12 +33,10 @@ function getInspectionDepartment(d) {
 }
 
 // 年审日历与维保日历共用 DataManager 的排期计算，禁止自行推算周期，避免两边数据不一致。
-// 只生成当前查看年份的排期；年审页滚到明年时按需补算那一年的，按年缓存。
-const _inspScheduleCache = {};
+// 统一走 scheduleByYear（按年缓存、随 regenerateSchedule 失效），避免本地改期/确认年审后
+// 年审页滚到明年仍显示旧排期。
 function _scheduleForYear(year) {
-  if (DataManager.currentYear() === year) return DataManager.schedule || [];
-  if (!_inspScheduleCache[year]) _inspScheduleCache[year] = DataManager.scheduleForYear(year);
-  return _inspScheduleCache[year];
+  return DataManager.scheduleByYear(year);
 }
 function getMaintenanceScheduleByDay(year, month) {
   const result = {};
