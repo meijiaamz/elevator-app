@@ -6,7 +6,20 @@ function renderRoutePlanning() {
   const container = document.getElementById('tab-route');
   const routeDates = {};
 
-  DataManager.schedule.forEach(day => {
+  // 与日历滚动月份同口径：覆盖从本月起连续 12 个月（含跨年），按年取排期后合并
+  const monthList = calendarMonths();
+  const prefixes = new Set(monthList.map(m =>
+    m.year + '-' + String(m.month).padStart(2, '0')));
+  const years = [...new Set(monthList.map(m => m.year))];
+  const todayStr = fmtDate(new Date());
+  const dayMap = new Map();
+  years.forEach(function (y) {
+    DataManager.scheduleByYear(y).forEach(function (day) {
+      if (day.date >= todayStr && prefixes.has(day.date.slice(0, 7))) dayMap.set(day.date, day);
+    });
+  });
+
+  dayMap.forEach(function (day, date) {
     // 只对今天及未来的待办维保规划路线，历史/已过去的记录不参与
     const planned = (day.devices || []).filter(d => !d.historical);
     if (planned.length > 0) {
@@ -18,7 +31,7 @@ function renderRoutePlanning() {
           lng: loc?.lng || 114.10
         };
       });
-      routeDates[day.date] = DataManager.planRoute(devs);
+      routeDates[date] = DataManager.planRoute(devs);
     }
   });
 
@@ -30,8 +43,8 @@ function renderRoutePlanning() {
 
   const months = {};
   sortedDates.forEach(date => {
-    const month = parseInt(date.split('-')[1]);
-    const monthKey = month + '月';
+    // 用 YYYY-MM 分组，跨年后 1月不会与今年 1月混淆，排序也不会被月份数字打乱
+    const monthKey = date.slice(0, 7);
     if (!months[monthKey]) months[monthKey] = [];
     months[monthKey].push(date);
   });
@@ -50,11 +63,7 @@ function renderRoutePlanning() {
   });
 
   const now = new Date();
-  const curMon = now.getMonth() + 1;
-  const curYear = DataManager.currentYear();
-  const monthEntries = Object.entries(months)
-    .filter(([name]) => parseInt(name) >= curMon)
-    .sort(([a], [b]) => parseInt(a) - parseInt(b));
+  const monthEntries = Object.entries(months).sort(([a], [b]) => a.localeCompare(b));
 
   let monthGroupsHTML = '';
   monthEntries.forEach(([monthName, dateList], mIdx) => {
@@ -65,7 +74,7 @@ function renderRoutePlanning() {
     let buttonsHTML = '';
     dateList.forEach((date, idx) => {
       const count = routeDates[date].length;
-      const dateDisplay = date.replace(curYear + '-', '').replace('-', '/');
+      const dateDisplay = date.slice(5).replace('-', '/');
       const active = (mIdx === 0 && idx === 0) ? 'active' : '';
       buttonsHTML += `<button class="route-date-btn ${active}" onclick="showRoute('${date}')">${dateDisplay} (${count})</button>`;
     });
@@ -73,7 +82,7 @@ function renderRoutePlanning() {
     let panelsHTML = '';
     dateList.forEach((date, idx) => {
       const route = routeDates[date];
-      const dayData = DataManager.schedule.find(s => s.date === date);
+      const dayData = dayMap.get(date);
       const weekday = dayData?.weekday || '';
       const total = route.length;
       const display = (mIdx === 0 && idx === 0) ? 'block' : 'none';
@@ -95,7 +104,7 @@ function renderRoutePlanning() {
         </tr>`;
       });
 
-      const dateDisplay = date.replace(curYear + '-', '').replace('-', '/');
+      const dateDisplay = date.slice(5).replace('-', '/');
       panelsHTML += `<div class="route-panel" id="route-${date}" style="display:${display}">
         <div class="route-summary">${dateDisplay} ${weekday} | 共 ${total} 台电梯</div>
         <table class="data-table">
@@ -105,11 +114,14 @@ function renderRoutePlanning() {
       </div>`;
     });
 
+    const [grpYear, grpMonth] = monthName.split('-');
+    const monthLabel = Number(grpMonth) + '月' +
+      (Number(grpYear) !== now.getFullYear() ? ' · ' + grpYear + '年' : '');
     monthGroupsHTML += `<div class="route-month-group ${collapsed}">
       <div class="route-month-header" onclick="toggleRouteMonth(this)">
         <h4>
           <span class="collapse-arrow">&#9660;</span>
-          ${monthName}
+          ${monthLabel}
         </h4>
         <span class="month-summary">${totalDays} 天 / ${totalDevices} 台</span>
       </div>
@@ -155,7 +167,7 @@ function showRoute(date) {
   document.querySelectorAll('.route-date-btn').forEach(b => b.classList.remove('active'));
   const btns = document.querySelectorAll('.route-date-btn');
   btns.forEach(b => {
-    if (b.textContent.startsWith(date.replace(DataManager.currentYear() + '-', '').replace('-', '/'))) {
+    if (b.textContent.startsWith(date.slice(5).replace('-', '/'))) {
       b.classList.add('active');
     }
   });
