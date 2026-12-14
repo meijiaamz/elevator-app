@@ -32,10 +32,10 @@ function renderDetailTables() {
     devs.forEach((d, i) => {
       const aiDate = d.annual_inspection_date || '';
       const aiType = d.annual_inspection_type || '';
-      const yr = DataManager.currentYear();
+      // 用日期自身截取月日，不依赖 currentYear()，跨年年审也能正确显示
       const aiBadge = !aiDate ? '-' : d.annual_inspection_manual === true
-        ? `<span class="ai-tag">已确认 ${aiDate.replace(yr + '-', '')}${aiType ? ' · ' + aiType : ''}</span>`
-        : `<span class="ai-ref-tag">参考 ${aiDate.slice(0, 7).replace(yr + '-', '')}${aiType ? ' · ' + aiType : ''}</span>`;
+        ? `<span class="ai-tag">已确认 ${aiDate.slice(5)}${aiType ? ' · ' + aiType : ''}</span>`
+        : `<span class="ai-ref-tag">参考 ${aiDate.slice(5, 7) + '月'}${aiType ? ' · ' + aiType : ''}</span>`;
       html += `<tr data-search="${(d.unit_name + d.reg_code + d.address + d.team + (aiDate || '')).toLowerCase()}">
         <td>${i + 1}</td>
         <td style="font-size:12px">${d.reg_code || '-'}</td>
