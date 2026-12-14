@@ -563,6 +563,8 @@ const DataManager = {
   },
 
   regenerateSchedule() {
+    // 数据一变，跨年视图的排期缓存立即失效，避免日历/年审还显示旧的明年排期
+    this._scheduleCache = {};
     // 每次重算前先裁掉过期维保历史，避免它无限增长把云端 100KB 配额占满
     this._pruneMaintHistory();
     const schedule = {};
@@ -708,6 +710,7 @@ const DataManager = {
   scheduleForYear(y) {
     const savedYear = this._viewYear;
     const savedSchedule = this.schedule;
+    const savedCache = this._scheduleCache;
     this._viewYear = y;
     try {
       this.regenerateSchedule();
@@ -715,7 +718,22 @@ const DataManager = {
     } finally {
       this.schedule = savedSchedule;
       this._viewYear = savedYear;
+      // regenerateSchedule 会清空缓存，这里恢复外层已缓存的其他年份
+      this._scheduleCache = savedCache || {};
     }
+  },
+
+  /**
+   * 跨年视图统一入口：取指定年份的排期（按年缓存），不改变当前查看年份、
+   * 不覆盖 this.schedule。日历、年审、日期弹窗都必须走这里，避免各自推算。
+   * 缓存随 regenerateSchedule() 自动失效。
+   */
+  _scheduleCache: {},
+  scheduleByYear(y) {
+    const key = Number(y);
+    if (key === this.currentYear()) return this.schedule || [];
+    if (!this._scheduleCache[key]) this._scheduleCache[key] = this.scheduleForYear(key);
+    return this._scheduleCache[key];
   },
 
   /** 贪心最近邻路线规划 */
@@ -753,45 +771,16 @@ const DataManager = {
     return localStorage.getItem('elevator_data') !== null;
   },
 
-  _viewYear: null,   // 用户选择的「查看年份」，存 localStorage 后 index/admin 两个页面共享
+  _viewYear: null,   // 当前排期年份；仅供 scheduleForYear 临时切换，正常恒为真实年份
 
-  /** 当前查看年份：默认真实年份，可在页面切到往年/明年 */
+  /** 当前查看年份：日历改为滚动月份后不再有年份切换入口，恒为真实年份。
+   *  顺手清掉旧版遗留的 elevator_view_year，避免残留值让明细/年审按错年份重算。 */
   currentYear() {
     if (this._viewYear) return this._viewYear;
     const real = new Date().getFullYear();
-    let saved = 0;
-    try { saved = parseInt(localStorage.getItem('elevator_view_year'), 10) || 0; } catch (e) {}
-    this._viewYear = (saved >= real - 2 && saved <= real + 3) ? saved : real;
-    return this._viewYear;
-  },
-
-  /** 切换查看年份：存 localStorage 后刷新，日历/年审/明细全部按新年份重算 */
-  setViewYear(y) {
-    y = parseInt(y, 10);
-    const real = new Date().getFullYear();
-    if (!y || y < real - 2 || y > real + 3) return;
-    try { localStorage.setItem('elevator_view_year', String(y)); } catch (e) {}
-    this._viewYear = y;
-    location.reload();
-  },
-
-  /** 渲染页头年份切换控件（容器 id=yearSwitch） */
-  mountYearSwitch() {
-    const el = document.getElementById('yearSwitch');
-    if (!el) return;
-    const real = new Date().getFullYear();
-    const cur = this.currentYear();
-    const years = [real - 1, real, real + 1, real + 2];
-    let html = '<span class="ys-label">查看年份</span>';
-    years.forEach(function (y) {
-      html += '<button type="button" class="ys-btn' + (y === cur ? ' active' : '') +
-              '" onclick="DataManager.setViewYear(' + y + ')">' + y + '</button>';
-    });
-    if (cur !== real) {
-      html += '<button type="button" class="ys-btn ys-today" onclick="DataManager.setViewYear(' +
-              real + ')">回到今年</button>';
-    }
-    el.innerHTML = html;
+    try { localStorage.removeItem('elevator_view_year'); } catch (e) {}
+    this._viewYear = real;
+    return real;
   },
 
   /** 过期自动推进（保留历史，并将下一次维保推进到今天之后） */
