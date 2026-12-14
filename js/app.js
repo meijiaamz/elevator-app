@@ -4,25 +4,20 @@
  */
 
 // ===== 全局状态 =====
-let currentMonth = Math.min(12, new Date().getMonth() + 1);
+// 日历用「滚动月份」：默认本月，往后连续 12 个月（跨年自动接上），不再选年份
+const _calNow = new Date();
+let calYear = _calNow.getFullYear();
+let calMonth = _calNow.getMonth() + 1;
 let currentFilter = null;
 
-// 全部月份标签均可见（包含已过去的月份，可查看历史维保记录）
-function hidePastMonthTabs() {
-  const nowMonth = new Date().getMonth() + 1;
-  const realYear = new Date().getFullYear();
-  const y = DataManager.currentYear();
-  document.querySelectorAll('.month-tab').forEach(tab => {
-    const m = Number(tab.getAttribute('data-month'));
-    // 看当年时隐藏已经过去的月份；看明年/往年时 12 个月全显示
-    tab.style.display = (y === realYear && m && m < nowMonth) ? 'none' : '';
-  });
-  // 查看非当年时，默认从 1 月开始看，而不是停在上次看的月份
-  if (y !== realYear && currentMonth > 1) currentMonth = 1;
-  const subtitle = document.querySelector('.subtitle');
-  if (subtitle) {
-    subtitle.textContent = y + '年1月-' + y + '年12月 | 15天维保周期 | 深圳地区';
-  }
+/** 页头副标题显示当前滚动范围，避免硬编码年份 */
+function renderCalendarSubtitle() {
+  const el = document.querySelector('.subtitle');
+  if (!el) return;
+  const list = calendarMonths();
+  const first = list[0], last = list[list.length - 1];
+  el.textContent = first.year + '年' + first.month + '月-' + last.year + '年' + last.month +
+                   '月 | 15天维保周期 | 深圳地区';
 }
 
 // ===== 首页统计面板 =====
@@ -112,10 +107,14 @@ function openScheduledDateFromUrl() {
   const dateStr = new URLSearchParams(window.location.search).get('date');
   if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr || '')) return;
   const target = parseLocalDate(dateStr);
-  if (isNaN(target.getTime()) || target.getFullYear() !== DataManager.currentYear()) return;
+  if (isNaN(target.getTime())) return;
+  const y = target.getFullYear(), m = target.getMonth() + 1;
+  // 后台跳转到明年/跨年日期也要能打开，只要落在滚动范围内即可
+  if (!isCalendarMonthInRange(y, m)) return;
 
-  currentMonth = target.getMonth() + 1;
-  renderCalendar(currentMonth);
+  calYear = y;
+  calMonth = m;
+  renderCalendar(calYear, calMonth);
   showDayDetail(dateStr);
   // 用 replace 清理参数，避免用户刷新时重复弹出。
   window.history.replaceState({}, '', 'index.html');
@@ -130,8 +129,9 @@ async function initApp() {
     if (advancedCount > 0) {
       try { await DataManager.cloudSave(); } catch (e) { console.warn('自动推进云端同步失败:', e.message); }
     }
-    hidePastMonthTabs();
-    renderCalendar(currentMonth);
+    renderCalendarMonthTabs();
+    renderCalendarSubtitle();
+    renderCalendar(calYear, calMonth);
     renderDetailTables();
     renderMap();
     renderRoutePlanning();
@@ -143,15 +143,18 @@ async function initApp() {
     window._debouncedSearchOnMap = debounce(searchOnMap, 250);
     window._debouncedFilterDetail = debounce(filterDetailTable, 250);
 
-    // 页面重新可见时，自动从云端刷新数据
+    // 页面重新可见时从云端刷新数据；60 秒内不重复全量重载，避免频繁切屏卡顿
+    let _lastReload = 0;
     document.addEventListener('visibilitychange', async () => {
-      if (!document.hidden) {
-        await DataManager.load();
-        renderCalendar(currentMonth);
-        renderDetailTables();
-        renderMap();
-        renderRoutePlanning();
-      }
+      if (document.hidden || Date.now() - _lastReload < 60000) return;
+      _lastReload = Date.now();
+      await DataManager.load();
+      renderCalendar(calYear, calMonth);
+      renderDetailTables();
+      renderMap();
+      renderRoutePlanning();
+      renderHomeStats();
+      renderContractRenewalAlert();
     });
     document.getElementById('loading').style.display = 'none';
     document.getElementById('appContent').style.display = 'block';
