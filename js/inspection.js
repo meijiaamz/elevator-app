@@ -28,7 +28,13 @@ function getInspectionDepartment(d) {
   if (district === '南山区') return '机电四部';
   if (district === '龙华区') return '机电五部';
   if (district === '光明区') return '机电六部';
-  if (district === '宝安区') return (street.includes('福永') || street.includes('沙井') || street.includes('松岗')) ? '机电七部' : '机电六部';
+  if (district === '宝安区') {
+    // 七部辖区 = 福永/沙井/松岗；福海街道 2016 年由福永析出，同属七部。
+    // 2026-12-22 用户确认：深圳市宝安区福永祥海五金厂（福海街道）由机电七部负责年审。
+    // street 与 address 一起看，避免「福海街道」但地址写「福永新和…」这类漏判。
+    const area = street + '|' + (d.address || '');
+    return (area.includes('福永') || area.includes('福海') || area.includes('沙井') || area.includes('松岗')) ? '机电七部' : '机电六部';
+  }
   return '待人工确认';
 }
 
@@ -193,6 +199,7 @@ function renderInspectionPlan(month, year) {
 }
 
 function showInspectionDayDetail(dateStr) {
+  _inspDetailDate = dateStr;
   const date = new Date(dateStr + 'T00:00:00');
   const year = date.getFullYear();
   const month = date.getMonth() + 1;
@@ -219,11 +226,19 @@ function showInspectionDayDetail(dateStr) {
   if (suggestionGroups.length) {
     suggestionGroups.forEach(g => {
       html += '<div class="inspection-group-detail"><div class="inspection-group-head"><b>' + escapeHtml(g.label || g.department) + '</b><span>建议 ' + month + '月' + day + '日约检 · ' + g.devices.length + ' 台</span></div>';
-      html += '<table class="data-table"><thead><tr><th>使用单位</th><th>注册代码</th><th>区域</th><th>年审类型</th><th>e站参考月份</th></tr></thead><tbody>';
-      g.devices.forEach(d => { html += '<tr><td>' + escapeHtml(d.unit_name || '-') + '</td><td style="font-size:12px">' + escapeHtml(d.reg_code || '-') + '</td><td>' + escapeHtml(d.district || '-') + '</td><td><span class="inspection-type ' + (d.annual_inspection_type === '自行检测' ? 'self' : '') + '">' + escapeHtml(d.annual_inspection_type || '未分类') + '</span></td><td>' + escapeHtml((d.annual_inspection_date || '').slice(0, 7) || '-') + '</td></tr>'; });
-      html += '</tbody></table><div class="inspection-group-actions"><button class="btn btn-primary" onclick="acceptInspectionSuggestion(' + g.idx + ',' + month + ')">同意此建议</button><button class="btn btn-warning" onclick="changeSuggestionDate(' + g.idx + ',' + month + ',' + g.day + ')">改日期后确认</button></div></div>';
+      html += '<table class="data-table"><thead><tr><th style="width:34px">选</th><th>使用单位</th><th>注册代码</th><th>区域</th><th>年审类型</th><th>e站参考月份</th><th style="width:70px">单独报</th></tr></thead><tbody>';
+      g.devices.forEach(d => {
+        html += '<tr><td><input type="checkbox" class="insp-sel-cb" data-group="' + g.idx + '" data-code="' + escapeHtml(d.reg_code || '') + '" /></td>' +
+          '<td>' + escapeHtml(d.unit_name || '-') + '</td><td style="font-size:12px">' + escapeHtml(d.reg_code || '-') + '</td><td>' + escapeHtml(d.district || '-') + '</td><td><span class="inspection-type ' + (d.annual_inspection_type === '自行检测' ? 'self' : '') + '">' + escapeHtml(d.annual_inspection_type || '未分类') + '</span></td><td>' + escapeHtml((d.annual_inspection_date || '').slice(0, 7) || '-') + '</td>' +
+          '<td><button class="btn btn-warning btn-sm" onclick="reportSingleSuggestion(' + g.idx + ',' + month + ',\'' + (d.reg_code || '') + '\',' + g.day + ')">单独报</button></td></tr>';
+      });
+      html += '</tbody></table><div class="inspection-group-actions">' +
+        '<button class="btn btn-primary" onclick="acceptInspectionSuggestion(' + g.idx + ',' + month + ')">同意此建议（全部 ' + g.devices.length + ' 台）</button>' +
+        '<button class="btn btn-primary" onclick="acceptSelectedSuggestion(' + g.idx + ',' + month + ')">仅确认勾选</button>' +
+        '<button class="btn btn-warning" onclick="changeSelectedSuggestionDate(' + g.idx + ',' + month + ',' + g.day + ')">勾选改日期</button>' +
+        '<button class="btn btn-warning" onclick="changeSuggestionDate(' + g.idx + ',' + month + ',' + g.day + ')">全批改日期</button></div></div>';
     });
-    html += '<p class="inspection-empty">维保e站 只精确到月份，以上建议日按部门分散到各周工作日；定期检验 / 自行检测都需特检院到场，确认后请以特检院通知为准。</p>';
+    html += '<p class="inspection-empty">可勾选部分设备单独确认或单独改日期，「单独报」用于同批里某一台要分开约检；维保e站 只精确到月份，以上建议日按部门分散到各周工作日，定期检验 / 自行检测都需特检院到场，确认后请以特检院通知为准。</p>';
   } else html += '<p class="inspection-empty">当天没有待确认的约检建议。</p>';
   html += '</section>';
   html += '<section class="inspection-detail-section confirmed"><h4>已确认年审（' + confirmed.length + ' 台）</h4>';
@@ -237,14 +252,76 @@ function showInspectionDayDetail(dateStr) {
   overlay.classList.add('show');
 }
 
+let _inspDetailDate = '';
+
 function closeInspectionDetail() { document.getElementById('adminInspectionOverlay').classList.remove('show'); }
+
+/** 年审日期变更后统一重绘：日历 + 设备表 + 当前打开的详情弹窗。
+ *  以前只在云端返回后重绘日历，弹窗内容不刷新，看起来像「还是只有建议」。 */
+function refreshInspectionViews() {
+  if (typeof renderInspectionPlan === 'function') renderInspectionPlan();
+  if (typeof renderDeviceTable === 'function') renderDeviceTable();
+  const overlay = document.getElementById('adminInspectionOverlay');
+  if (_inspDetailDate && overlay && overlay.classList.contains('show') && typeof showInspectionDayDetail === 'function') {
+    showInspectionDayDetail(_inspDetailDate);
+  }
+}
 
 function applyInspectionDates(devices, dateStr, label) {
   devices.forEach(d => { d.annual_inspection_date = dateStr; d.annual_inspection_manual = true; });
-  DataManager.regenerateSchedule();
-  DataManager.save();
+  DataManager.regenerateSchedule();   // 失效排期缓存，日历立即拿到新日期
+  DataManager.save(false);            // 只写本地；云端统一在下面同步一次，避免双写
   OperationLog.add('确认年审计划', label, devices.length + ' 台确认至 ' + dateStr);
-  DataManager.cloudSave().then(() => { showToast('已确认 ' + devices.length + ' 台年审：' + dateStr, 'success'); renderInspectionPlan(); renderDeviceTable(); }).catch(() => { showToast('本地已保存，云端同步失败', 'warning'); });
+  refreshInspectionViews();           // 立刻重绘，不等云端返回
+  DataManager.cloudSave().then(ok => {
+    showToast(ok ? '已确认 ' + devices.length + ' 台年审：' + dateStr + '（已同步云端）' : '本地已保存，云端同步失败', ok ? 'success' : 'warning');
+    if (!ok) refreshInspectionViews();   // 云端冲突回滚后重绘，避免界面与云端不一致
+  }).catch(() => { showToast('本地已保存，云端同步失败', 'warning'); });
+}
+
+/** 取某组建议里被勾选的设备（勾选框带 data-group，避免同一天多组串台） */
+function _checkedSuggestionDevices(idx, month) {
+  const group = getInspectionSuggestions(inspectionPlanYear, month).find(g => g.idx === idx);
+  if (!group) return { group: null, devices: [] };
+  const codes = {};
+  document.querySelectorAll('#adminInspectionBody .insp-sel-cb[data-group="' + idx + '"]:checked').forEach(b => { codes[b.dataset.code] = true; });
+  return { group: group, devices: group.devices.filter(d => codes[d.reg_code]) };
+}
+
+function _promptInspectionDate(defaultDay, month) {
+  const d = prompt('请输入年审日期（YYYY-MM-DD）', inspectionPlanYear + '-' + String(month).padStart(2, '0') + '-' + String(defaultDay).padStart(2, '0'));
+  if (!d || !/^\d{4}-\d{2}-\d{2}$/.test(d)) return null;
+  return d;
+}
+
+/** 只确认勾选的几台，同批其余仍保留为建议 */
+function acceptSelectedSuggestion(idx, month) {
+  const sel = _checkedSuggestionDevices(idx, month);
+  if (!sel.devices.length) return showToast('请先勾选要确认的设备', 'warning');
+  const dateStr = inspectionPlanYear + '-' + String(month).padStart(2, '0') + '-' + String(sel.group.day).padStart(2, '0');
+  if (!confirm('确认将勾选的 ' + sel.devices.length + ' 台（' + (sel.group.label || sel.group.department) + '）约检在 ' + dateStr + '？\n其余未勾选设备仍保留为建议。')) return;
+  applyInspectionDates(sel.devices, dateStr, (sel.group.label || sel.group.department) + '（部分确认）');
+}
+
+/** 勾选的设备改到别的日期（例如七部里有一台要分开报） */
+function changeSelectedSuggestionDate(idx, month, defaultDay) {
+  const sel = _checkedSuggestionDevices(idx, month);
+  if (!sel.devices.length) return showToast('请先勾选要改日期的设备', 'warning');
+  const dateStr = _promptInspectionDate(defaultDay, month);
+  if (!dateStr) return;
+  if (!confirm('确认将勾选的 ' + sel.devices.length + ' 台安排在 ' + dateStr + '？其余设备仍保留为建议。')) return;
+  applyInspectionDates(sel.devices, dateStr, (sel.group.label || sel.group.department) + '（部分改期）');
+}
+
+/** 行内「单独报」：同批里某一台单独约检到指定日期 */
+function reportSingleSuggestion(idx, month, regCode, defaultDay) {
+  const group = getInspectionSuggestions(inspectionPlanYear, month).find(g => g.idx === idx);
+  const device = group ? group.devices.find(d => d.reg_code === regCode) : null;
+  if (!device) return showToast('找不到该设备', 'warning');
+  const dateStr = _promptInspectionDate(defaultDay, month);
+  if (!dateStr) return;
+  if (!confirm('将 ' + (device.unit_name || regCode) + ' 单独约检在 ' + dateStr + '？\n同批其余设备仍保留为建议。')) return;
+  applyInspectionDates([device], dateStr, device.unit_name || regCode);
 }
 
 function acceptInspectionSuggestion(idx, month) {
