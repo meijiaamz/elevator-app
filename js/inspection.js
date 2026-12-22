@@ -258,7 +258,13 @@ function closeInspectionDetail() { document.getElementById('adminInspectionOverl
 
 /** 年审日期变更后统一重绘：日历 + 设备表 + 当前打开的详情弹窗。
  *  以前只在云端返回后重绘日历，弹窗内容不刷新，看起来像「还是只有建议」。 */
-function refreshInspectionViews() {
+function refreshInspectionViews(month, year) {
+  // 改到别的月份时，日历跟着切到新日期所在月；否则用户会以为「日历没同步」
+  if (month && year && (year !== inspectionPlanYear || month !== inspectionPlanMonth)) {
+    inspectionPlanMonth = month;
+    inspectionPlanYear = year;
+    closeInspectionDetail();
+  }
   if (typeof renderInspectionPlan === 'function') renderInspectionPlan();
   if (typeof renderDeviceTable === 'function') renderDeviceTable();
   const overlay = document.getElementById('adminInspectionOverlay');
@@ -272,7 +278,7 @@ function applyInspectionDates(devices, dateStr, label) {
   DataManager.regenerateSchedule();   // 失效排期缓存，日历立即拿到新日期
   DataManager.save(false);            // 只写本地；云端统一在下面同步一次，避免双写
   OperationLog.add('确认年审计划', label, devices.length + ' 台确认至 ' + dateStr);
-  refreshInspectionViews();           // 立刻重绘，不等云端返回
+  refreshInspectionViews(Number(dateStr.slice(5, 7)), Number(dateStr.slice(0, 4)));
   DataManager.cloudSave().then(ok => {
     showToast(ok ? '已确认 ' + devices.length + ' 台年审：' + dateStr + '（已同步云端）' : '本地已保存，云端同步失败', ok ? 'success' : 'warning');
     if (!ok) refreshInspectionViews();   // 云端冲突回滚后重绘，避免界面与云端不一致
