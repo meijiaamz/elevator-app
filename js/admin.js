@@ -892,7 +892,7 @@ function applyAIInspectionUpdate() {
   OperationLog.add('批量改年审', '', count + ' 台设备年审日期改为 ' + newDate);
   renderDeviceTable();
   // 以前只重绘设备表，年审日历还停留在旧建议；现在同步重绘日历与已打开的详情弹窗
-  if (typeof refreshInspectionViews === 'function') refreshInspectionViews();
+  if (typeof refreshInspectionViews === 'function') refreshInspectionViews(Number(newDate.slice(5, 7)), Number(newDate.slice(0, 4)));
   else if (typeof renderInspectionPlan === 'function') renderInspectionPlan();
   DataManager.cloudSave().then(function(ok) {
     if (ok) showToast('已修改 ' + count + ' 台设备的年审日期，已同步到云端', 'success');
